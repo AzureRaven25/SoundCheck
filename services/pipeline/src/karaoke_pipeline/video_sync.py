@@ -243,3 +243,51 @@ def run(loop: bool = False, limit: int | None = None, pause_s: float = 4.0) -> i
                 return done
             time.sleep(pause_s)                            # gentle on YouTube
     return done
+
+
+# ---------- finding the videos (no API quota) ----------
+
+def search_youtube(query: str, n: int = 10) -> list[dict]:
+    """YouTube search results (id, title, channel) via yt-dlp, without downloading anything."""
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "noprogress": True}) as ydl:
+        res = ydl.extract_info(f"ytsearch{n}:{query}", download=False) or {}
+    out = []
+    for e in res.get("entries") or []:
+        vid = e.get("id")
+        if vid and len(vid) == 11:
+            out.append({"id": vid, "title": e.get("title") or "", "channel": e.get("channel") or e.get("uploader") or ""})
+    return out
+
+
+def find_videos(limit: int = 20, pause_s: float = 2.0) -> int:
+    """Search YouTube for the most popular songs nobody has searched yet (originals, karaoke versions and official
+    instrumentals) and hand the results to the `youtube` function, which checks, ranks and stores them."""
+    from .worker import Supabase
+
+    url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SECRET_KEY")
+    if not url or not key:
+        raise SystemExit("SUPABASE_URL and SUPABASE_SECRET_KEY must be set")
+    sb = Supabase(url, key)
+    songs = sb.rpc("youtube_crawl_candidates", {"p_limit": limit}) or []
+    done = 0
+    for i in range(0, len(songs), 5):
+        batch = []
+        for s in songs[i:i + 5]:
+            name = f"{s['artist_credit']} {s['title']}"
+            found: list[dict] = []
+            try:
+                for q in (f"{name} audio", f"{name} instrumental karaoke", f"{name} official instrumental"):
+                    found += search_youtube(q, 10)
+                    time.sleep(pause_s)
+            except Exception as e:  # noqa: BLE001
+                print(f"{name}: search failed ({str(e).splitlines()[0][:200]})", flush=True)
+                continue
+            batch.append({"track_id": s["id"], "videos": found})
+        if batch:
+            res = sb.invoke("youtube", {"action": "ingest", "songs": batch})
+            done += res.get("songs", 0)
+            print(f"stored {res.get('stored', 0)} videos for {res.get('songs', 0)} songs: "
+                  + ", ".join(f"{s['artist_credit']} – {s['title']}" for s in songs[i:i + 5]), flush=True)
+    return done

@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Install a background job (macOS launchd) that lines up karaoke videos the Stage asks about, every 10 minutes,
-# while this Mac is awake: `karaoke-pipeline sync-videos` (see ../README.md). Uninstall with --uninstall.
+# Install a background job (macOS launchd) that, every 10 minutes while this Mac is awake, finds YouTube videos for
+# the most popular songs not searched yet (`find-videos`) and lines up karaoke versions the Stage asks about first,
+# then popular ones (`sync-videos`). See ../README.md. Uninstall with --uninstall.
 #
 # The Supabase service key is read from the logged-in Supabase CLI on each run and never written to disk.
 set -euo pipefail
@@ -22,8 +23,13 @@ cat > "$DIR/sync-videos.sh" <<'EOF'
 #!/bin/zsh
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin"
 LOCK="$HOME/Library/Application Support/SoundCheck/sync-videos.lock"
-mkdir "$LOCK" 2>/dev/null || exit 0          # a run is still going
-trap 'rmdir "$LOCK"' EXIT
+if ! mkdir "$LOCK" 2>/dev/null; then           # a run is going, unless its process is gone (restart, sleep, kill)
+  pid="$(cat "$LOCK/pid" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && exit 0
+  rm -rf "$LOCK"; mkdir "$LOCK" || exit 0
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 export SUPABASE_URL="https://ppmzqjrfcbemzzbwicrd.supabase.co"
 # the key: service.env (readable only by you; background jobs can't reach the CLI's login), else the Supabase CLI
 KEYFILE="$HOME/Library/Application Support/SoundCheck/service.env"
@@ -32,8 +38,9 @@ KEYFILE="$HOME/Library/Application Support/SoundCheck/service.env"
   | python3 -c "import json,sys; print(next(k['api_key'] for k in json.load(sys.stdin) if k.get('name')=='service_role'))" 2>/dev/null)"
 [ -n "$SUPABASE_SECRET_KEY" ] || { echo "$(date): no key: create $KEYFILE (see services/pipeline/README.md)"; exit 1; }
 export SUPABASE_SECRET_KEY
-echo "$(date): checking the queue"
-karaoke-pipeline sync-videos --limit 40 2>&1 | grep -v '^\[download\]'
+echo "$(date): finding videos for popular songs, then lining up karaoke versions"
+karaoke-pipeline find-videos --limit 20 2>&1 | grep --line-buffered -v '^\[download\]'
+karaoke-pipeline sync-videos --limit 60 2>&1 | grep --line-buffered -v '^\[download\]'
 EOF
 chmod 700 "$DIR/sync-videos.sh"
 cat > "$PLIST" <<EOF

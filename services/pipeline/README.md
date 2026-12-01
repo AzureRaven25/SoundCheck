@@ -91,7 +91,11 @@ soundtracks with yt-dlp into a temporary folder, matches them over the whole son
 the offset to `video_timing`. The audio is deleted as soon as it's analysed. Run it on a home connection: YouTube
 refuses most cloud servers.
 
-To run it every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with `--uninstall`). The
+`find-videos` finds the YouTube videos themselves for the most popular songs nobody has searched yet (yt-dlp search,
+no Data API quota; the `youtube` function checks, ranks and stores them, 1 API unit per 50 videos):
+`uv run karaoke-pipeline find-videos --limit 20`.
+
+To run both every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with `--uninstall`). The
 background job can't use the Supabase CLI's login, so give it the service key once, in a file only you can read:
 
 ```bash

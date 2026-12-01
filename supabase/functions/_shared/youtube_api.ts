@@ -54,30 +54,16 @@ export async function videoDetails(ids: string[], key: string, limit: number, fe
 
 export interface Song { id: string; title: string; artist_credit: string; duration_ms: number | null }
 
-/** Search a song's originals and karaoke versions (2–3 searches + details calls) and store them. */
-export async function searchAndStore(song: Song, key: string, limit: number, fetcher = fetch): Promise<{ originals: RankedVideo[]; karaoke: RankedVideo[] }> {
+/** Rank found videos (details: 1 unit per 50, which also drops non-embeddable ones), store them and mark the song searched. */
+export async function storeFound(song: Song, found: { id: string; title: string; channel: string }[], key: string, limit: number,
+                                 fetcher = fetch): Promise<{ originals: RankedVideo[]; karaoke: RankedVideo[] }> {
   const songS = song.duration_ms ? Math.round(song.duration_ms / 1000) : null;
-  const [orig, kar] = await Promise.all([
-    search(`${song.artist_credit} ${song.title} audio`, key, limit, 8, fetcher),
-    search(`${song.artist_credit} ${song.title} instrumental karaoke`, key, limit, 8, fetcher),
-  ]);
-  const found = [...orig, ...kar];
-  const rank = async () => {
-    const ids = [...new Set(found.map((v) => v.id))];
-    const details = ids.length ? await videoDetails(ids, key, limit, fetcher) : new Map<string, VideoDetails>();
-    const videos: YtVideo[] = found.filter((v) => details.get(v.id)?.embeddable)
-      .map((v) => ({ ...v, durationS: details.get(v.id)?.durationS ?? null }));
-    return rankVideos(videos, { title: song.title, artist: song.artist_credit, durationS: songS });
-  };
-  let ranked = await rank();
-  // No official instrumental yet: look for one by name. It's the same recording as the original minus the vocal, so
-  // it plays in exact step with the lyrics: karaoke with nothing to line up. (One more search, only when needed.)
-  if (!ranked.karaoke.some((k) => k.sameMaster)) {
-    try {
-      found.push(...(await search(`${song.artist_credit} ${song.title} official instrumental`, key, limit, 10, fetcher)));
-      ranked = await rank();
-    } catch (e) { if (!(e instanceof QuotaExhausted)) throw e; }
-  }
+  const ids = [...new Set(found.map((v) => v.id))];
+  const details = ids.length ? await videoDetails(ids, key, limit, fetcher) : new Map<string, VideoDetails>();
+  const seen = new Set<string>();
+  const videos: YtVideo[] = found.filter((v) => details.get(v.id)?.embeddable && !seen.has(v.id) && seen.add(v.id))
+    .map((v) => ({ id: v.id, title: details.get(v.id)?.title ?? v.title, channel: details.get(v.id)?.channel ?? v.channel, durationS: details.get(v.id)?.durationS ?? null }));
+  const ranked = rankVideos(videos, { title: song.title, artist: song.artist_credit, durationS: songS });
   const rows = [...ranked.originals, ...ranked.karaoke].map((v) => ({
     track_id: song.id, video_id: v.id, kind: v.kind, title: v.title, channel: v.channel, duration_s: v.durationS,
     quality: v.quality, offset_guess_ms: v.offsetGuessMs, source: 'search', refreshed_at: new Date().toISOString(),
@@ -88,6 +74,25 @@ export async function searchAndStore(song: Song, key: string, limit: number, fet
     if (error) throw error;
   }
   await db.rpc('youtube_mark_searched', { p_track_id: song.id, p_found: rows.length });
+  return ranked;
+}
+
+/** Search a song's originals and karaoke versions (2–3 searches + details calls) and store them. */
+export async function searchAndStore(song: Song, key: string, limit: number, fetcher = fetch): Promise<{ originals: RankedVideo[]; karaoke: RankedVideo[] }> {
+  const [orig, kar] = await Promise.all([
+    search(`${song.artist_credit} ${song.title} audio`, key, limit, 8, fetcher),
+    search(`${song.artist_credit} ${song.title} instrumental karaoke`, key, limit, 8, fetcher),
+  ]);
+  const found = [...orig, ...kar];
+  let ranked = await storeFound(song, found, key, limit, fetcher);
+  // No official instrumental yet: look for one by name. It's the same recording as the original minus the vocal, so
+  // it plays in exact step with the lyrics: karaoke with nothing to line up. (One more search, only when needed.)
+  if (!ranked.karaoke.some((k) => k.sameMaster)) {
+    try {
+      found.push(...(await search(`${song.artist_credit} ${song.title} official instrumental`, key, limit, 10, fetcher)));
+      ranked = await storeFound(song, found, key, limit, fetcher);
+    } catch (e) { if (!(e instanceof QuotaExhausted)) throw e; }
+  }
   return ranked;
 }
 

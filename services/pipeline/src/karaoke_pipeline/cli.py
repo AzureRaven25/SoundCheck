@@ -138,8 +138,14 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("sync-videos", help="line karaoke videos up with the studio recording by their sound (needs SUPABASE_URL + SUPABASE_SECRET_KEY)")
     v.add_argument("--loop", action="store_true", help="keep checking for new requests")
     v.add_argument("--limit", type=int, default=None, help="stop after this many videos")
+    fv = sub.add_parser("find-videos", help="find YouTube videos for popular songs nobody has searched yet (no API quota)")
+    fv.add_argument("--limit", type=int, default=20, help="songs per run")
     args = parser.parse_args(argv)
 
+    if args.command == "find-videos":
+        from .video_sync import find_videos
+        print(f"searched {find_videos(limit=args.limit)} song(s)")
+        return 0
     if args.command == "sync-videos":
         from .video_sync import run as sync_run
         n = sync_run(loop=args.loop, limit=args.limit)
