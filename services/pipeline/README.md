@@ -90,3 +90,11 @@ soundtracks with yt-dlp into a temporary folder, matches them over the whole son
 30 s sections, so a title card, a cut intro, another key or a slightly different tempo is measured) and writes only
 the offset to `video_timing`. The audio is deleted as soon as it's analysed. Run it on a home connection: YouTube
 refuses most cloud servers.
+
+To run it every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with `--uninstall`). The
+background job can't use the Supabase CLI's login, so give it the service key once, in a file only you can read:
+
+```bash
+umask 077; supabase projects api-keys --project-ref ppmzqjrfcbemzzbwicrd -o json | python3 -c "import json,sys; print('SUPABASE_SECRET_KEY=' + next(k['api_key'] for k in json.load(sys.stdin) if k.get('name')=='service_role'))" > ~/Library/Application\ Support/SoundCheck/service.env
+```
+

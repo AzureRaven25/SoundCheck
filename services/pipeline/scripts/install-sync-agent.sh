@@ -25,9 +25,13 @@ LOCK="$HOME/Library/Application Support/SoundCheck/sync-videos.lock"
 mkdir "$LOCK" 2>/dev/null || exit 0          # a run is still going
 trap 'rmdir "$LOCK"' EXIT
 export SUPABASE_URL="https://ppmzqjrfcbemzzbwicrd.supabase.co"
-export SUPABASE_SECRET_KEY="$(supabase projects api-keys --project-ref ppmzqjrfcbemzzbwicrd -o json 2>/dev/null \
-  | python3 -c "import json,sys; print(next(k['api_key'] for k in json.load(sys.stdin) if k.get('name')=='service_role'))")"
-[ -n "$SUPABASE_SECRET_KEY" ] || { echo "$(date): no key (is the Supabase CLI logged in?)"; exit 1; }
+# the key: service.env (readable only by you; background jobs can't reach the CLI's login), else the Supabase CLI
+KEYFILE="$HOME/Library/Application Support/SoundCheck/service.env"
+[ -f "$KEYFILE" ] && source "$KEYFILE"
+[ -n "${SUPABASE_SECRET_KEY:-}" ] || export SUPABASE_SECRET_KEY="$(supabase projects api-keys --project-ref ppmzqjrfcbemzzbwicrd -o json 2>/dev/null \
+  | python3 -c "import json,sys; print(next(k['api_key'] for k in json.load(sys.stdin) if k.get('name')=='service_role'))" 2>/dev/null)"
+[ -n "$SUPABASE_SECRET_KEY" ] || { echo "$(date): no key: create $KEYFILE (see services/pipeline/README.md)"; exit 1; }
+export SUPABASE_SECRET_KEY
 echo "$(date): checking the queue"
 karaoke-pipeline sync-videos --limit 40 2>&1 | grep -v '^\[download\]'
 EOF
