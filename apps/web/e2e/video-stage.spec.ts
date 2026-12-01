@@ -11,6 +11,8 @@ const env = () => ({ url: process.env.E2E_SB_URL, service: process.env.E2E_SB_SE
 test('Stage plays a pasted YouTube video with synced lyrics and saves the timing fix for everyone', async ({ page }) => {
   test.skip(!env().url, 'set E2E_SB_URL / E2E_SB_SERVICE');
   test.setTimeout(120_000);
+  // timing fixes from earlier runs would otherwise be part of the shared median
+  await createClient(env().url!, env().service!).from('video_sync').delete().eq('track_id', FIXTURE_TRACK);
   await signUp(page, 'Video Singer');
   await page.goto(`/stage/${FIXTURE_TRACK}?video=1`);
   await page.getByLabel('Kind of video').selectOption('original');

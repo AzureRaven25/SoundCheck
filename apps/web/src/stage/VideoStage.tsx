@@ -39,6 +39,11 @@ const SOLO_COLOR = '#ffc94d';
 const midiOf = (f0: number) => 69 + 12 * Math.log2(f0 / 440);
 const fmtOffset = (s: number) => `${s >= 0 ? '+' : '−'}${Math.abs(s).toFixed(1)} s`;
 
+/** Whether a karaoke video's timing is known (not just guessed from its length). */
+function timingKnown(v: StageVideo | null): boolean {
+  return !!v && (!!v.sameMaster || v.measured > 0 || localOffset(v.id) != null);
+}
+
 function pasted(id: string, kind: StageVideo['kind']): StageVideo {
   return { id, title: 'Your link', channel: 'YouTube', durationS: null, kind, offset: 0, offsetSource: 'guess', votes: 0, measured: 0 };
 }
@@ -75,7 +80,8 @@ function usePlayer(videoId: string | null, onReady: (p: YTPlayer | null) => void
 export function VideoStage({ data, resume, local = null }: { data: VideoStageData; resume: string | null; local?: { deck: StemDeck; source: string } | null }) {
   const router = useRouter();
   const clock = useRef(new VideoClock());
-  const [karaokeList, setKaraokeList] = useState(data.karaoke);
+  // karaoke versions whose timing is known come first (stable otherwise): a guessed one can be seconds out
+  const [karaokeList, setKaraokeList] = useState(() => [...data.karaoke].sort((a, b) => Number(timingKnown(b)) - Number(timingKnown(a))));
   const [originalList, setOriginalList] = useState(data.originals);
   const [karaokeIdx, setKaraokeIdx] = useState(0);
   const [originalIdx, setOriginalIdx] = useState(0);
@@ -86,6 +92,10 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
   const guideVid = backing === 'karaoke' && karaokeVid && originalVid ? originalVid : null;
   const [guide, setGuide] = useState(0.25);
   const [music, setMusic] = useState(1);
+  /** this take is sung over the original recording, because the karaoke version's timing isn't known */
+  const [onOriginal, setOnOriginal] = useState(false);
+  /** sing over the karaoke version even when its timing is only a guess */
+  const [karaokeAnyway, setKaraokeAnyway] = useState(false);
   /** "Check by ear": hear only the karaoke or only the original, flipping between them (a jump means out of step) */
   const [hear, setHear] = useState<'both' | 'karaoke' | 'original'>('both');
   const [mode, setMode] = useState<Mode>(resume ? 'party' : 'solo');
@@ -159,6 +169,18 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
     try { mainPlayer.current?.setVolume(Math.round(music * 100)); } catch { /* not ready */ }
     c.setGuideVolume(guide);
     setHandedOff(false);
+    setOnOriginal(false);
+  };
+  /** The original recording becomes the backing (it always matches the lyrics); the karaoke video waits, muted. */
+  const switchToOriginal = () => {
+    const c = clock.current, k = mainPlayer.current, g = guidePlayer.current;
+    if (!g || !guideVid) return;
+    try { k?.pauseVideo(); k?.mute(); } catch { /* not ready */ }
+    c.main = g;
+    c.guide = null;
+    c.mainOffset = offsets[guideVid.id] ?? 0;
+    try { g.unMute(); g.setVolume(Math.round(music * 100)); } catch { /* not ready */ }
+    setOnOriginal(true);
   };
   useEffect(() => {
     const c = clock.current;
@@ -166,16 +188,16 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
     return () => c.stop();
   }, []);
   // offsets and volumes follow the chosen videos and sliders
-  useEffect(() => { clock.current.mainOffset = mainVid ? offsets[mainVid.id] ?? 0 : 0; }, [mainVid, offsets]);
+  const timedVid = onOriginal ? guideVid : mainVid;   // the video the lyrics follow this take
+  useEffect(() => { clock.current.mainOffset = timedVid ? offsets[timedVid.id] ?? 0 : 0; }, [timedVid, offsets]);
   useEffect(() => {
     clock.current.guideOffset = local ? (mainVid ? offsets[mainVid.id] ?? 0 : 0) : guideVid ? offsets[guideVid.id] ?? 0 : 0;
   }, [guideVid, mainVid, offsets, local]);
-  const flipping = hear !== 'both' && !!guideVid && !local;
+  const flipping = hear !== 'both' && !!guideVid && !local && !onOriginal && phase === 'singing';
   const mainLevel = flipping ? (hear === 'karaoke' ? Math.max(music, 0.8) : 0) : music;
   const guideLevel = flipping ? (hear === 'original' ? Math.max(music, 0.8) : 0) : guide;
   useEffect(() => { try { clock.current.main?.setVolume(Math.round(mainLevel * 100)); } catch { /* not ready */ } }, [mainLevel, ready.main]);
   useEffect(() => { clock.current.setGuideVolume(guideLevel); }, [guideLevel, ready.guide]);
-  useEffect(() => { if (phase !== 'singing') setHear('both'); }, [phase]);
   // the karaoke video ended before the song did: the original plays on at the music volume
   const [handedOff, setHandedOff] = useState(false);
   const musicRef = useRef(music);
@@ -214,7 +236,7 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
 
   /** `byEar`: set with the flip check, which is as good as a measurement (it's saved as one). */
   const nudge = (delta: number, which: 'main' | 'guide' = 'main', byEar = false) => {
-    const v = which === 'main' ? mainVid : guideVid;
+    const v = which === 'main' ? timedVid : guideVid;
     if (!v) return;
     setOffsets((o) => {
       const next = Math.round(((o[v.id] ?? 0) + delta) * 100) / 100;
@@ -329,10 +351,14 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
     const allowed = wanted && (await micMaybeAllowed());
     if (wanted && !allowed) setAutoNote('The microphone is blocked, so the karaoke timing wasn’t checked. Allow the mic for this site, then “Line up again”.');
     const synced = allowed ? await autoSync(ac) : null;
-    await begin(ac, synced);
+    // never sing over a karaoke version whose timing is only a guess (it can be seconds out): unless the singer
+    // asked for it, this take uses the original recording, which always matches the lyrics
+    const guessed = !local && backing === 'karaoke' && !!karaokeVid && mainVid === karaokeVid && !!guideVid && ready.guide
+      && synced == null && !timingKnown(karaokeVid) && !karaokeAnyway;
+    await begin(ac, synced, guessed);
   }
 
-  async function begin(ac: AudioContext, offsetOverride: number | null) {
+  async function begin(ac: AudioContext, offsetOverride: number | null, overOriginal = false) {
     frames.current = [];
     trail.current = [];
     host.resetTake();
@@ -341,7 +367,9 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
     singRec.current = mode === 'solo' && data.signedIn ? new SingRecorder(data.track.id, 'lyrics', false) : null;
     // start the video inside the click, before any await (unless auto sync ran first: the page has been clicked)
     resetPlayers();
+    setHear('both');
     if (offsetOverride != null) clock.current.mainOffset = offsetOverride;
+    if (overOriginal) switchToOriginal();
     clock.current.seekLyric(-clock.current.mainOffset);   // from the top of the video
     clock.current.resetDrift();
     clock.current.play();
@@ -564,7 +592,7 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
         <aside className="order-1 -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 min-[900px]:col-start-2 min-[900px]:row-start-1 min-[900px]:mx-0 min-[900px]:flex min-[900px]:flex-col min-[900px]:gap-2 min-[900px]:overflow-visible min-[900px]:px-0 min-[900px]:pb-0" aria-label="Videos">
           <div className="w-[260px] shrink-0 min-[900px]:w-full">
             <p className="mb-1 truncate text-[10px] font-bold uppercase tracking-widest text-ink-300">
-              Backing · {mainVid?.kind === 'karaoke' ? (mainVid.title.match(/instrumental/i) && !mainVid.title.match(/karaoke/i) ? 'instrumental' : 'karaoke version') : 'original'}
+              {onOriginal ? 'Karaoke version · not used this take' : <>Backing · {mainVid?.kind === 'karaoke' ? (mainVid.title.match(/instrumental/i) && !mainVid.title.match(/karaoke/i) ? 'instrumental' : 'karaoke version') : 'original'}</>}
             </p>
             {mainVid ? <div className={tile} ref={mainEl} data-testid="main-video" /> : (
               <div className={clsx(tile, 'flex items-center justify-center p-3 text-center text-xs text-ink-300')}>
@@ -575,7 +603,7 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
           </div>
           {guideVid && (
             <div className="w-[260px] shrink-0 min-[900px]:w-full">
-              <p className="mb-1 truncate text-[10px] font-bold uppercase tracking-widest text-ink-300">Guide vocal · original</p>
+              <p className="mb-1 truncate text-[10px] font-bold uppercase tracking-widest text-ink-300">{onOriginal ? 'Backing · original recording' : 'Guide vocal · original'}</p>
               <div className={tile} ref={guideEl} data-testid="guide-video" />
             </div>
           )}
@@ -601,7 +629,7 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
                 Music
                 <input type="range" min={0} max={1} step={0.05} value={music} onChange={(e) => setMusic(Number(e.target.value))} className="w-36" />
               </label>
-              {guideVid && (
+              {guideVid && !onOriginal && (
                 <>
                   <label className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-widest text-ink-300">
                     {local ? 'Singer’s voice' : 'Guide vocal'}
@@ -622,7 +650,13 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
                   )}
                 </>
               )}
-              {guideVid && !local && phase === 'singing' && (
+              {onOriginal && phase === 'singing' && (
+                <p role="status" className="rounded-lg bg-gold-400/10 p-2 text-xs text-gold-400">
+                  You’re singing over the original recording: this karaoke version’s timing hasn’t been checked yet, and a guess can be
+                  seconds out. To use it, finish, then press “Line up the karaoke version” (speakers and mic, about a minute; saved for everyone).
+                </p>
+              )}
+              {guideVid && !local && !onOriginal && phase === 'singing' && (
                 <div className="space-y-2 rounded-lg bg-ink-850 p-2 text-xs" role="group" aria-label="Check the timing by ear">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold uppercase tracking-widest text-ink-300">Check by ear</span>
@@ -648,10 +682,10 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
               )}
               <div className="flex items-center justify-between gap-1.5 text-xs" role="group" aria-label="Lyrics timing"
                 title={local ? 'Moves the lyrics against your recording' : guideVid ? 'Moves the lyrics and the original together, against the karaoke backing' : 'Moves the lyrics against the video'}>
-                <span className="font-bold uppercase tracking-widest text-ink-300">{guideVid && !local ? 'Lyrics + original' : 'Lyrics'}</span>
+                <span className="font-bold uppercase tracking-widest text-ink-300">{guideVid && !local && !onOriginal ? 'Lyrics + original' : 'Lyrics'}</span>
                 <span className="flex items-center gap-1">
                   <button type="button" onClick={() => nudge(-0.25)} className="rounded-full bg-ink-800 px-2.5 py-1 font-bold" aria-label="Lyrics earlier">Earlier</button>
-                  <span className="w-14 text-center font-bold tabular-nums" aria-live="polite" title="Video time minus lyrics time">{fmtOffset(mainOffset)}</span>
+                  <span className="w-14 text-center font-bold tabular-nums" aria-live="polite" title="Video time minus lyrics time">{fmtOffset(timedVid ? offsets[timedVid.id] ?? 0 : 0)}</span>
                   <button type="button" onClick={() => nudge(0.25)} className="rounded-full bg-ink-800 px-2.5 py-1 font-bold" aria-label="Lyrics later">Later</button>
                 </span>
                 <button type="button" onClick={tapSync} disabled={phase !== 'singing' || !hasLyrics}
@@ -750,10 +784,23 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
                   className="stage-gradient mt-6 rounded-full px-10 py-4 font-display text-xl font-bold shadow-lift hover:scale-105 disabled:opacity-40 disabled:hover:scale-100">
                   Start singing
                 </button>
+                {!local && backing === 'karaoke' && karaokeVid && guideVid && !timingKnown(karaokeVid) && (
+                  <div className="mx-auto mt-4 max-w-lg rounded-xl bg-ink-850/80 p-3 text-left text-xs text-ink-300" role="note">
+                    <p>
+                      This karaoke version’s timing hasn’t been checked yet.{' '}
+                      {mode === 'solo' && useMic
+                        ? 'When you start, SoundCheck listens through your mic for about a minute to line it up (speakers on, not headphones). If it can’t, you’ll sing over the original recording instead, so the lyrics stay in time.'
+                        : 'You’ll sing over the original recording, so the lyrics stay in time. Turn on “Score me with this device’s microphone” to line up the karaoke version (once; saved for everyone).'}
+                    </p>
+                    <label className="mt-2 flex items-center gap-2">
+                      <input type="checkbox" checked={karaokeAnyway} onChange={(e) => setKaraokeAnyway(e.target.checked)} /> Use the karaoke version anyway (its timing is a guess)
+                    </label>
+                  </div>
+                )}
                 {!local && mode === 'solo' && useMic && backing === 'karaoke' && karaokeVid && guideVid && (
                   <button type="button" onClick={() => void start(true)} disabled={!ready.main || !ready.guide}
                     className="mx-auto mt-3 block text-xs font-bold text-ink-300 underline hover:text-ink-50 disabled:opacity-40">
-                    Karaoke out of step? Line it up again, then sing
+                    {timingKnown(karaokeVid) ? 'Karaoke out of step? Line it up again, then sing' : 'Line up the karaoke version, then sing'}
                   </button>
                 )}
                 {local ? (
