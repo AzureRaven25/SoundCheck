@@ -1995,6 +1995,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      request_video_timing: {
+        Args: { p_track_id: string; p_video_id: string }
+        Returns: undefined
+      }
       set_video_offset: {
         Args: { p_measured?: boolean; p_offset_ms: number; p_track_id: string; p_video_id: string }
         Returns: undefined

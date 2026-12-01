@@ -74,3 +74,19 @@ Deploy on a GPU host with the `Dockerfile`, or to Modal with `modal_app.py`, whi
 Tests:
 - `uv run pytest`: unit tests, plus a macOS-only end-to-end run on a sung TTS test song with separation SI-SDR > 12 dB and word alignment.
 - `tests/test_worker_e2e.py`: upload → worker → assets, against the local Supabase stack.
+
+## Karaoke video timing (`sync-videos`)
+
+Lines each karaoke video on YouTube up with the song's studio recording by their sound, so the Stage's lyrics (timed
+to the studio recording) fit it exactly:
+
+```bash
+SUPABASE_URL=... SUPABASE_SECRET_KEY=... uv run karaoke-pipeline sync-videos          # the queue, then stop
+uv run karaoke-pipeline sync-videos --loop                                              # keep checking
+```
+
+It works through `video_timing_queue` (videos the Stage asked about first, then popular songs), fetches both
+soundtracks with yt-dlp into a temporary folder, matches them over the whole song (chroma + onsets + loudness, in
+30 s sections, so a title card, a cut intro, another key or a slightly different tempo is measured) and writes only
+the offset to `video_timing`. The audio is deleted as soon as it's analysed. Run it on a home connection: YouTube
+refuses most cloud servers.

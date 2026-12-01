@@ -135,8 +135,16 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--drain", action="store_true", help="exit once the queue is empty (for scheduled runs)")
     w.add_argument("--max-minutes", type=float, default=None, help="stop taking new jobs after this long")
     w.add_argument("--asr-model", default="small", help="Whisper size for songs without published lyrics (tiny/base/small/medium, or none)")
+    v = sub.add_parser("sync-videos", help="line karaoke videos up with the studio recording by their sound (needs SUPABASE_URL + SUPABASE_SECRET_KEY)")
+    v.add_argument("--loop", action="store_true", help="keep checking for new requests")
+    v.add_argument("--limit", type=int, default=None, help="stop after this many videos")
     args = parser.parse_args(argv)
 
+    if args.command == "sync-videos":
+        from .video_sync import run as sync_run
+        n = sync_run(loop=args.loop, limit=args.limit)
+        print(f"checked {n} video(s)")
+        return 0
     if args.command == "worker":
         from .worker import run
         n = run(once=args.once, drain=args.drain, max_minutes=args.max_minutes, model=args.model, crepe_model=args.crepe_model, asr_model=args.asr_model)

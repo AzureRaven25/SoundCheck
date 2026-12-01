@@ -275,11 +275,17 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
   const [autoNote, setAutoNote] = useState<string | null>(null);
   const alignAbort = useRef<AbortController | null>(null);
   const tried = useRef(new Set<string>());
+  // karaoke versions whose timing isn't known yet: ask for them to be lined up from their audio (services/pipeline)
+  useEffect(() => {
+    if (local) return;
+    for (const v of data.karaoke) if (!timingKnown(v)) void supabaseBrowser().rpc('request_video_timing', { p_track_id: data.track.id, p_video_id: v.id }).then(() => {});
+  }, [data.karaoke, data.track.id, local]);
   useEffect(() => () => alignAbort.current?.abort(), []);
   /** `again`: the singer asked to line it up again, even though it was measured before. */
   const needsAutoSync = (again = false) => !!(!local && mode === 'solo' && useMic && backing === 'karaoke' && karaokeVid && guideVid && mainVid === karaokeVid
     && ready.guide && guidePlayer.current && mainPlayer.current
-    && (again || (!karaokeVid.sameMaster && !karaokeVid.measured && localOffset(karaokeVid.id) == null && !tried.current.has(karaokeVid.id))));
+    // only when asked: karaoke timing is measured from the audio itself (video_timing); the mic check is a manual extra
+    && again);
 
   /** Lyrics time to compare at when the opening wasn't clear: somewhere with the full band (about 40% in, after the first line). */
   function compareAt(): number {
@@ -652,8 +658,8 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
               )}
               {onOriginal && phase === 'singing' && (
                 <p role="status" className="rounded-lg bg-gold-400/10 p-2 text-xs text-gold-400">
-                  You’re singing over the original recording: this karaoke version’s timing hasn’t been checked yet, and a guess can be
-                  seconds out. To use it, finish, then press “Line up the karaoke version” (speakers and mic, about a minute; saved for everyone).
+                  You’re singing over the original recording while this karaoke version is lined up automatically (usually a few minutes).
+                  Come back to the song shortly to sing it as karaoke.
                 </p>
               )}
               {guideVid && !local && !onOriginal && phase === 'singing' && (
@@ -787,20 +793,18 @@ export function VideoStage({ data, resume, local = null }: { data: VideoStageDat
                 {!local && backing === 'karaoke' && karaokeVid && guideVid && !timingKnown(karaokeVid) && (
                   <div className="mx-auto mt-4 max-w-lg rounded-xl bg-ink-850/80 p-3 text-left text-xs text-ink-300" role="note">
                     <p>
-                      This karaoke version’s timing hasn’t been checked yet.{' '}
-                      {mode === 'solo' && useMic
-                        ? 'When you start, SoundCheck listens through your mic for about a minute to line it up (speakers on, not headphones). If it can’t, you’ll sing over the original recording instead, so the lyrics stay in time.'
-                        : 'You’ll sing over the original recording, so the lyrics stay in time. Turn on “Score me with this device’s microphone” to line up the karaoke version (once; saved for everyone).'}
+                      This karaoke version is being lined up with the song automatically (usually within a few minutes, then it’s ready for
+                      everyone). Until then you’ll sing over the original recording, so the lyrics stay in time.
                     </p>
                     <label className="mt-2 flex items-center gap-2">
                       <input type="checkbox" checked={karaokeAnyway} onChange={(e) => setKaraokeAnyway(e.target.checked)} /> Use the karaoke version anyway (its timing is a guess)
                     </label>
                   </div>
                 )}
-                {!local && mode === 'solo' && useMic && backing === 'karaoke' && karaokeVid && guideVid && (
+                {!local && mode === 'solo' && useMic && backing === 'karaoke' && karaokeVid && guideVid && !timingKnown(karaokeVid) && (
                   <button type="button" onClick={() => void start(true)} disabled={!ready.main || !ready.guide}
                     className="mx-auto mt-3 block text-xs font-bold text-ink-300 underline hover:text-ink-50 disabled:opacity-40">
-                    {timingKnown(karaokeVid) ? 'Karaoke out of step? Line it up again, then sing' : 'Line up the karaoke version, then sing'}
+                    Can’t wait? Line it up with my mic now (speakers on, about a minute)
                   </button>
                 )}
                 {local ? (
