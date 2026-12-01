@@ -161,44 +161,53 @@ def _first_line_s(sb, track_id: str) -> float:
         return 20.0
 
 
-def _reference(sb, track_id: str, duration_ms: int | None) -> tuple[str, float] | None:
-    """The studio recording on YouTube (what the lyrics are timed to) and its offset: the artist's Topic upload of the
-    song if there is one, else an original whose length matches."""
+def _references(sb, track_id: str, duration_ms: int | None) -> list[tuple[str, float]]:
+    """Studio recordings on YouTube (what the lyrics are timed to) with their offsets, best first: the artist's Topic
+    upload if there is one, then originals whose length matches the song."""
     rows = sb.select("song_videos", {"select": "video_id,channel,duration_s,quality", "track_id": f"eq.{track_id}", "kind": "eq.original"})
     song_s = duration_ms / 1000 if duration_ms else None
-    def fits(r):
-        return song_s is None or r.get("duration_s") is None or abs(r["duration_s"] - song_s) <= 3
-    rows = [r for r in rows if fits(r)]
+    rows = [r for r in rows if song_s is None or r.get("duration_s") is None or abs(r["duration_s"] - song_s) <= 3]
     rows.sort(key=lambda r: (not str(r.get("channel", "")).endswith(" - Topic"), -(r.get("quality") or 0)))
-    if not rows:
-        return None
-    vid = rows[0]["video_id"]
-    if str(rows[0].get("channel", "")).endswith(" - Topic"):
-        return vid, 0.0
-    known = sb.select("video_timing", {"select": "offset_ms", "track_id": f"eq.{track_id}", "video_id": f"eq.{vid}"})
-    return vid, (known[0]["offset_ms"] / 1000 if known else 0.0)
+    out = []
+    for r in rows[:2]:
+        if str(r.get("channel", "")).endswith(" - Topic"):
+            out.append((r["video_id"], 0.0))
+            continue
+        known = sb.select("video_timing", {"select": "offset_ms", "track_id": f"eq.{track_id}", "video_id": f"eq.{r['video_id']}"})
+        out.append((r["video_id"], known[0]["offset_ms"] / 1000 if known else 0.0))
+    return out
+
+
+def _feat(vid: str, cache: dict[str, np.ndarray]) -> np.ndarray:
+    if vid not in cache:
+        with tempfile.TemporaryDirectory(prefix="soundcheck-sync-") as tmp:
+            p = fetch_audio(vid, Path(tmp))
+            cache[vid] = features(decode(p))
+            p.unlink(missing_ok=True)                    # analysed: the audio itself is not kept
+    return cache[vid]
 
 
 def sync_one(sb, item: dict, cache: dict[str, np.ndarray]) -> str:
     track, vid = item["track_id"], item["video_id"]
-    ref = _reference(sb, track, item.get("duration_ms"))
-    if not ref:
+    refs = _references(sb, track, item.get("duration_ms"))
+    if not refs:
         raise RuntimeError("no studio recording on YouTube to match against")
-    ref_id, ref_off = ref
-    with tempfile.TemporaryDirectory(prefix="soundcheck-sync-") as tmp:
-        folder = Path(tmp)
-        for v in (ref_id, vid):
-            if v not in cache:
-                p = fetch_audio(v, folder)
-                cache[v] = features(decode(p))
-                p.unlink(missing_ok=True)                 # analysed: the audio itself is not kept
-    at = max(0.0, _first_line_s(sb, track) + ref_off)
-    a = align(cache[ref_id], cache[vid], at_s=at)
+    first = _first_line_s(sb, track)
+    best: tuple[Alignment, str, float] | None = None
+    for ref_id, ref_off in refs:                         # a second reference when the first gives no clear match
+        a = align(_feat(ref_id, cache), _feat(vid, cache), at_s=max(0.0, first + ref_off))
+        if best is None or a.score > best[0].score:
+            best = (a, ref_id, ref_off)
+        if a.confidence >= MIN_CONFIDENCE and a.score >= 0.2:
+            break
+    assert best is not None
+    a, ref_id, ref_off = best
     if a.confidence < MIN_CONFIDENCE or a.score < 0.2:
         raise RuntimeError(f"no clear match (score {a.score}, confidence {a.confidence})")
     offset_ms = int(round((ref_off + a.offset_s) * 1000))
     sb.insert("video_timing", {"track_id": track, "video_id": vid, "offset_ms": offset_ms, "confidence": a.confidence,
-                               "ref_video_id": ref_id, "drift_pct": a.drift_pct, "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, upsert_on="track_id,video_id")
+                               "ref_video_id": ref_id, "drift_pct": a.drift_pct,
+                               "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, upsert_on="track_id,video_id")
     return f"{offset_ms / 1000:+.2f} s (score {a.score}, confidence {a.confidence}, drift {a.drift_pct}%, key {a.semitones:+d})"
 
 
