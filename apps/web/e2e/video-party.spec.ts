@@ -10,9 +10,9 @@ import { FIXTURE_TRACK, fakeMicrophone, seedFixtureTrack, signUp } from './helpe
 test.use({ permissions: ['microphone'] });
 test.beforeAll(seedFixtureTrack);
 
-/** 30 s mono WAV: a voice-like tone moving between A3 and E4 every half second. */
-function singingWav(): string {
-  const sr = 16000, n = sr * 30;
+/** A mono WAV (30 s unless asked): a voice-like tone moving between A3 and E4 every half second. */
+function singingWav(seconds = 30): string {
+  const sr = 16000, n = sr * seconds;
   const data = Buffer.alloc(44 + n * 2);
   data.write('RIFF', 0); data.writeUInt32LE(36 + n * 2, 4); data.write('WAVEfmt ', 8);
   data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22); data.writeUInt32LE(sr, 24);
@@ -98,13 +98,15 @@ test('a phone sings along to a YouTube song: lyrics, tuner, voice on the TV, and
 test('sing history: a take is recorded even when you leave without finishing, and counts as a song sung', async ({ page }) => {
   test.skip(!process.env.E2E_SB_URL, 'set E2E_SB_URL / E2E_SB_SERVICE');
   test.setTimeout(120_000);
-  const wav = singingWav();
+  const wav = singingWav(35);
   await fakeMicrophone(page, wav);
   await signUp(page, 'History Singer');
   await page.goto(`/stage/${FIXTURE_TRACK}?video=1`);
   await page.getByLabel('Kind of video').selectOption('original');
   await page.getByLabel('YouTube link').fill('pKtLNYNWbBw');
   await page.getByRole('button', { name: 'Use video' }).click();
+  // sing over the original (the fixture's karaoke video isn't lined up, so it would be checked by ear first)
+  await page.getByRole('radio', { name: 'Original song' }).click();
   await expect(page.getByTestId('main-video').locator('iframe')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Start singing' }).click();
   await page.waitForTimeout(1500);   // mic calibration
@@ -115,7 +117,8 @@ test('sing history: a take is recorded even when you leave without finishing, an
     c.isPlaying = () => true;
     (window as unknown as { __fakeMicSing: (s: number) => void }).__fakeMicSing(0);
   });
-  await page.waitForTimeout(24_000);
+  // a take counts as a song sung from 20 s of voiced singing
+  await page.waitForTimeout(26_000);
   await page.getByRole('link', { name: 'Leave Stage' }).click();          // no Finish: still recorded
   await page.waitForURL(/\/track\//);
   await page.waitForTimeout(1_000);
