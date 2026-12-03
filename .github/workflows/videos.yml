@@ -1,0 +1,64 @@
+# Finds YouTube videos for the most popular songs not searched yet, then lines up karaoke versions with the original
+# (services/pipeline: find-videos, sync-videos), on GitHub's servers so no computer has to stay on. Public repo:
+# Actions minutes are free.
+#
+# Repository secrets:
+#   SUPABASE_SECRET_KEY  the Supabase service key (required)
+#   YT_COOKIES           a YouTube cookies.txt export from a signed-in browser session. YouTube's bot check blocks
+#                        downloads from GitHub's servers for guests; without it only the search part runs. It is
+#                        written to a private temp file for the run and never printed. See services/pipeline/README.md.
+name: videos
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"        # every 30 minutes (GitHub may start scheduled runs late)
+  workflow_dispatch:
+    inputs:
+      songs:
+        description: "songs to search"
+        default: "40"
+      videos:
+        description: "karaoke videos to line up"
+        default: "100"
+
+concurrency:
+  group: videos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      SUPABASE_URL: https://ppmzqjrfcbemzzbwicrd.supabase.co
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      PYTHONPATH: services/pipeline/src
+      SONGS: ${{ inputs.songs || '40' }}
+      VIDEOS: ${{ inputs.videos || '100' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: denoland/setup-deno@v2     # yt-dlp needs a JavaScript runtime for YouTube downloads
+        with:
+          deno-version: v2.x
+      - name: Install ffmpeg and the worker's few dependencies (not the stem/lyrics models)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q numpy librosa httpx soundfile mutagen "yt-dlp>=2026.11.23"
+      - name: Check the key is set
+        run: '[ -n "$SUPABASE_SECRET_KEY" ] || { echo "::error::add the SUPABASE_SECRET_KEY repository secret"; exit 1; }'
+      - name: Find videos for popular songs
+        run: python -c "import os, sys; from karaoke_pipeline.cli import main; sys.argv=['karaoke-pipeline','find-videos','--limit',os.environ['SONGS']]; main()"
+        continue-on-error: true
+      - name: Line up karaoke versions
+        run: |
+          if [ -z "$YT_COOKIES" ]; then echo "no YT_COOKIES secret: YouTube blocks downloads here without one, skipping"; exit 0; fi
+          umask 077; export YT_COOKIES_FILE="$RUNNER_TEMP/yt-cookies.txt"; printf '%s\n' "$YT_COOKIES" > "$YT_COOKIES_FILE"; unset YT_COOKIES
+          python -c "import os, sys; from karaoke_pipeline.cli import main; sys.argv=['karaoke-pipeline','sync-videos','--limit',os.environ['VIDEOS']]; main()" 2>&1 | grep --line-buffered -v '^\[download\]'
+          rm -f "$YT_COOKIES_FILE"

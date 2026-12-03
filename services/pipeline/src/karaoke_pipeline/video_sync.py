@@ -145,6 +145,8 @@ def fetch_audio(video_id: str, folder: Path) -> Path:
 
     opts = {"format": "bestaudio/best", "outtmpl": str(folder / f"{video_id}.%(ext)s"), "quiet": True, "no_warnings": True,
             "noplaylist": True, "retries": 3, "socket_timeout": 30, "noprogress": True}
+    if os.environ.get("YT_COOKIES_FILE"):          # a signed-in session, where YouTube's bot check blocks guests
+        opts["cookiefile"] = os.environ["YT_COOKIES_FILE"]
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
         return Path(ydl.prepare_filename(info))

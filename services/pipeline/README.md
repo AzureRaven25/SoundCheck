@@ -93,9 +93,15 @@ refuses most cloud servers.
 
 `find-videos` finds the YouTube videos themselves for the most popular songs nobody has searched yet (yt-dlp search,
 no Data API quota; the `youtube` function checks, ranks and stores them, 1 API unit per 50 videos):
-`uv run karaoke-pipeline find-videos --limit 20`. It runs every 30 minutes on GitHub Actions
-(`.github/workflows/find-videos.yml`, repository secret `SUPABASE_SECRET_KEY`): searching works from GitHub's servers,
-downloading doesn't (YouTube's bot check).
+`uv run karaoke-pipeline find-videos --limit 20`.
+
+Both run every 30 minutes on GitHub Actions (`.github/workflows/videos.yml`; repository secret `SUPABASE_SECRET_KEY`).
+YouTube's bot check blocks downloads from GitHub's servers for guests, so lining up there needs the `YT_COOKIES`
+secret: a cookies.txt export from a YouTube session (best a spare Google account, since heavy downloading can get it
+flagged). Export it from a private browser window signed in to YouTube, then close that window so YouTube doesn't
+replace the session, and store it with `gh secret set YT_COOKIES < cookies.txt` (then delete the file). When the
+session expires, the runs log "YouTube is blocking downloads" and only the search part keeps working until it's
+replaced. Locally, `YT_COOKIES_FILE=<path>` does the same.
 
 To line videos up every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with
 `--uninstall`). A download YouTube refuses (bot check, 403, 429) isn't counted as a try, and a clear block ends the run. The
