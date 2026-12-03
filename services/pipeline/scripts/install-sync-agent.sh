@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Install a background job (macOS launchd) that, every 10 minutes while this Mac is awake, lines up karaoke versions
 # the Stage asks about first, then popular ones (`sync-videos`). Finding the videos (`find-videos`) runs on GitHub
-# Actions (.github/workflows/find-videos.yml); YouTube blocks downloads from GitHub's servers, so this part stays
-# here. See ../README.md. Uninstall with --uninstall.
+# Actions (.github/workflows/videos.yml), which also lines videos up when its YT_COOKIES secret is set; this is the
+# alternative without cookies, since YouTube doesn't bot-check a home connection. See ../README.md. Uninstall with --uninstall.
 #
 # The Supabase service key comes from service.env (see ../README.md), else the logged-in Supabase CLI.
 set -euo pipefail

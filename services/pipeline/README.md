@@ -103,7 +103,7 @@ replace the session, and store it with `gh secret set YT_COOKIES < cookies.txt` 
 session expires, the runs log "YouTube is blocking downloads" and only the search part keeps working until it's
 replaced. Locally, `YT_COOKIES_FILE=<path>` does the same.
 
-To line videos up every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with
+Optional, instead (no cookies needed on a home connection), to line videos up every 10 minutes while a Mac is awake: `scripts/install-sync-agent.sh` (remove with
 `--uninstall`). A download YouTube refuses (bot check, 403, 429) isn't counted as a try, and a clear block ends the run. The
 background job can't use the Supabase CLI's login, so give it the service key once, in a file only you can read:
 
