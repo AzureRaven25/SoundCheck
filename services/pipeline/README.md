@@ -93,9 +93,12 @@ refuses most cloud servers.
 
 `find-videos` finds the YouTube videos themselves for the most popular songs nobody has searched yet (yt-dlp search,
 no Data API quota; the `youtube` function checks, ranks and stores them, 1 API unit per 50 videos):
-`uv run karaoke-pipeline find-videos --limit 20`.
+`uv run karaoke-pipeline find-videos --limit 20`. It runs every 30 minutes on GitHub Actions
+(`.github/workflows/find-videos.yml`, repository secret `SUPABASE_SECRET_KEY`): searching works from GitHub's servers,
+downloading doesn't (YouTube's bot check).
 
-To run both every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with `--uninstall`). The
+To line videos up every 10 minutes while the Mac is awake: `scripts/install-sync-agent.sh` (remove with
+`--uninstall`). A download YouTube refuses (bot check, 403, 429) isn't counted as a try, and a clear block ends the run. The
 background job can't use the Supabase CLI's login, so give it the service key once, in a file only you can read:
 
 ```bash

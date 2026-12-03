@@ -1,9 +1,10 @@
 #!/bin/zsh
-# Install a background job (macOS launchd) that, every 10 minutes while this Mac is awake, finds YouTube videos for
-# the most popular songs not searched yet (`find-videos`) and lines up karaoke versions the Stage asks about first,
-# then popular ones (`sync-videos`). See ../README.md. Uninstall with --uninstall.
+# Install a background job (macOS launchd) that, every 10 minutes while this Mac is awake, lines up karaoke versions
+# the Stage asks about first, then popular ones (`sync-videos`). Finding the videos (`find-videos`) runs on GitHub
+# Actions (.github/workflows/find-videos.yml); YouTube blocks downloads from GitHub's servers, so this part stays
+# here. See ../README.md. Uninstall with --uninstall.
 #
-# The Supabase service key is read from the logged-in Supabase CLI on each run and never written to disk.
+# The Supabase service key comes from service.env (see ../README.md), else the logged-in Supabase CLI.
 set -euo pipefail
 LABEL=app.soundcheck.sync-videos
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -38,9 +39,8 @@ KEYFILE="$HOME/Library/Application Support/SoundCheck/service.env"
   | python3 -c "import json,sys; print(next(k['api_key'] for k in json.load(sys.stdin) if k.get('name')=='service_role'))" 2>/dev/null)"
 [ -n "$SUPABASE_SECRET_KEY" ] || { echo "$(date): no key: create $KEYFILE (see services/pipeline/README.md)"; exit 1; }
 export SUPABASE_SECRET_KEY
-echo "$(date): finding videos for popular songs, then lining up karaoke versions"
-karaoke-pipeline find-videos --limit 20 2>&1 | grep --line-buffered -v '^\[download\]'
-karaoke-pipeline sync-videos --limit 60 2>&1 | grep --line-buffered -v '^\[download\]'
+echo "$(date): lining up karaoke versions"
+karaoke-pipeline sync-videos --limit 90 2>&1 | grep --line-buffered -v '^\[download\]'
 EOF
 chmod 700 "$DIR/sync-videos.sh"
 cat > "$PLIST" <<EOF

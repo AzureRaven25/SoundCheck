@@ -211,6 +211,11 @@ def sync_one(sb, item: dict, cache: dict[str, np.ndarray]) -> str:
     return f"{offset_ms / 1000:+.2f} s (score {a.score}, confidence {a.confidence}, drift {a.drift_pct}%, key {a.semitones:+d})"
 
 
+def youtube_blocked(msg: str) -> bool:
+    """YouTube refused this connection (bot check, rate limit, 403), as opposed to a problem with the video itself."""
+    return any(s in msg for s in ("not a bot", "HTTP Error 403", "HTTP Error 429", "Too Many Requests"))
+
+
 def run(loop: bool = False, limit: int | None = None, pause_s: float = 4.0) -> int:
     from .worker import Supabase
 
@@ -218,7 +223,7 @@ def run(loop: bool = False, limit: int | None = None, pause_s: float = 4.0) -> i
     if not url or not key:
         raise SystemExit("SUPABASE_URL and SUPABASE_SECRET_KEY must be set")
     sb = Supabase(url, key)
-    done = 0
+    done = blocked = 0
     while True:
         batch = sb.rpc("video_timing_queue", {"p_limit": 10}) or []
         seen: set[tuple[str, str]] = set()
@@ -234,8 +239,18 @@ def run(loop: bool = False, limit: int | None = None, pause_s: float = 4.0) -> i
             try:
                 print(f"{label}: {sync_one(sb, item, cache)}", flush=True)
                 sb.rpc("video_timing_done", {"p_track_id": item["track_id"], "p_video_id": item["video_id"], "p_error": None})
+                blocked = 0
             except Exception as e:  # noqa: BLE001 — one bad video must not stop the batch
                 msg = str(e).splitlines()[0][:300]
+                if youtube_blocked(msg):
+                    # YouTube refusing this connection says nothing about the video: don't count it as a try, and
+                    # stop once it's clearly a block (bot check, rate limit, or several refusals in a row)
+                    blocked += 1
+                    print(f"{label}: YouTube refused the download, will try again later", flush=True)
+                    if "not a bot" in msg or "429" in msg or blocked >= 3:
+                        print("YouTube is blocking downloads from this connection; stopping this run", flush=True)
+                        return done
+                    continue
                 print(f"{label}: skipped ({msg})", flush=True)
                 sb.rpc("video_timing_done", {"p_track_id": item["track_id"], "p_video_id": item["video_id"], "p_error": msg})
             done += 1
