@@ -215,7 +215,8 @@ def sync_one(sb, item: dict, cache: dict[str, np.ndarray]) -> str:
 
 def youtube_blocked(msg: str) -> bool:
     """YouTube refused this connection (bot check, rate limit, 403), as opposed to a problem with the video itself."""
-    return any(s in msg for s in ("not a bot", "HTTP Error 403", "HTTP Error 429", "Too Many Requests"))
+    return any(s in msg for s in ("not a bot", "HTTP Error 403", "HTTP Error 429", "Too Many Requests",
+                                  "Requested format is not available"))   # what a failed JS challenge looks like
 
 
 def run(loop: bool = False, limit: int | None = None, pause_s: float = 4.0) -> int:
