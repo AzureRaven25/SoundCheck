@@ -1,0 +1,53 @@
+# Finds YouTube videos for the most popular songs not searched yet, then lines up karaoke versions with the original
+# (services/pipeline: find-videos, sync-videos). Runs on GitHub's servers, so no computer has to stay on.
+# Needs the repository secret SUPABASE_SECRET_KEY (the Supabase service key). Public repo: Actions minutes are free.
+name: sync-videos
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"        # every 30 minutes (GitHub may start scheduled runs late)
+  workflow_dispatch:
+    inputs:
+      songs:
+        description: "songs to search"
+        default: "40"
+      videos:
+        description: "karaoke videos to line up"
+        default: "150"
+
+concurrency:
+  group: sync-videos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      SUPABASE_URL: https://ppmzqjrfcbemzzbwicrd.supabase.co
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      PYTHONPATH: services/pipeline/src
+      SONGS: ${{ inputs.songs || '40' }}
+      VIDEOS: ${{ inputs.videos || '150' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: denoland/setup-deno@v2     # yt-dlp needs a JavaScript runtime for YouTube
+        with:
+          deno-version: v2.x
+      - name: Install ffmpeg and the worker's few dependencies (not the stem/lyrics models)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q numpy librosa httpx soundfile mutagen "yt-dlp>=2026.11.23"
+      - name: Check the key is set
+        run: '[ -n "$SUPABASE_SECRET_KEY" ] || { echo "::error::add the SUPABASE_SECRET_KEY repository secret"; exit 1; }'
+      - name: Find videos for popular songs
+        run: python -c "import sys; from karaoke_pipeline.cli import main; sys.argv=['karaoke-pipeline','find-videos','--limit',__import__('os').environ['SONGS']]; main()"
+        continue-on-error: true
+      - name: Line up karaoke versions
+        run: python -c "import sys; from karaoke_pipeline.cli import main; sys.argv=['karaoke-pipeline','sync-videos','--limit',__import__('os').environ['VIDEOS']]; main()" 2>&1 | grep --line-buffered -v '^\[download\]'
